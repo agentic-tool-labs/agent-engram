@@ -112,16 +112,18 @@ public sealed class PortInspector : IPortInspector
             return null;
         }
 
+        // Both pipes drain while the bounded wait runs; a synchronous read first would block on a hung
+        // tool before the timeout could ever apply.
         _ = process.StandardError.ReadToEndAsync();
-        var stdout = process.StandardOutput.ReadToEnd();
-        if (!process.WaitForExit(ToolTimeout))
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        if (!process.WaitForExit(ToolTimeout) || !stdout.Wait(ToolTimeout))
         {
             process.Kill(entireProcessTree: true);
             return null;
         }
 
         // lsof exits 1 when nothing matched, which is the ordinary "port is free" answer.
-        return process.ExitCode == 0 ? stdout : null;
+        return process.ExitCode == 0 ? stdout.Result : null;
     }
 
     private static PortHolder? FromProcFs(int port)

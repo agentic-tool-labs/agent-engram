@@ -166,7 +166,9 @@ public class StuckChildReaperTests
                 await Task.Delay(10, TestContext.Current.CancellationToken);
             }
 
-            Assert.Equal([208], table.Killed);
+            // The fake keeps listing a child after it is killed, so a later sweep may kill it again.
+            Assert.NotEmpty(table.Killed);
+            Assert.All(table.Killed, pid => Assert.Equal(208, pid));
             Assert.True(table.ListCalls > 2);
         }
         finally

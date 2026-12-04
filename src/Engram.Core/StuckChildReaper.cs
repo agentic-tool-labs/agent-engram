@@ -154,7 +154,9 @@ internal sealed partial class MacChildProcessTable : IChildProcessTable
         return length <= 0 ? null : Encoding.UTF8.GetString(buffer, 0, length);
     }
 
-    // The same start-time read ProcessStartToken uses on macOS.
+    // The same start-time read ProcessStartToken uses on macOS. Age against the wall clock is the one
+    // exception D42 does not otherwise allow: a forward clock step larger than the 10 s bound could age a
+    // healthy fork past it, but a healthy fork is pre-exec for microseconds, so it is accepted here.
     private static TimeSpan? AgeOf(int pid)
     {
         try

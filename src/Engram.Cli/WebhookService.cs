@@ -52,11 +52,6 @@ internal sealed class WebhookService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!await ServerStarted.WaitAsync(lifetime, stoppingToken).ConfigureAwait(false))
-        {
-            return;
-        }
-
         var settings = WebhookSettings.Read(ConfigFile.Load(home.ConfigPath));
 
         foreach (var problem in settings.Problems)
@@ -77,6 +72,14 @@ internal sealed class WebhookService(
         {
             feed.HoldForWebhook();
             subscribers = settings.Urls.Select(url => new Subscriber(url)).ToList();
+        }
+
+        // The mark above is taken synchronously at hosted-service start, before the bind. server-start is
+        // appended inside an ApplicationStarted callback, so a mark taken after this gate would land
+        // behind it and the event would never be delivered (D56). Delivery itself waits for the bind.
+        if (!await ServerStarted.WaitAsync(lifetime, stoppingToken).ConfigureAwait(false))
+        {
+            return;
         }
 
         if (settings.IsEnabled)

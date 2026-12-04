@@ -200,6 +200,38 @@ public class WebhookServiceTests
     }
 
     /// <summary>
+    /// Slice C's webhook exception: the mark is taken before the bind, so server-start — appended inside
+    /// an ApplicationStarted callback registered before the service, as serve does — is delivered.
+    /// Falsify by moving the ServerStarted gate above HoldForWebhook in WebhookService.ExecuteAsync.
+    /// </summary>
+    [Fact]
+    public async Task ServerStart_AppendedWhenTheBindSucceeds_IsDelivered()
+    {
+        using var sandbox = new SandboxHome(initialize: false);
+        using var sink = new Sink();
+        Configure(sandbox, $"[webhook]\nurl = \"{sink.Url}\"\n");
+
+        using var lifetime = new FakeLifetime();
+        lifetime.ApplicationStarted.Register(() => Record(sandbox, TelemetryEventKind.ServerStart, null));
+        var feed = new TelemetryFeed(sandbox.Home);
+        using var service = new WebhookService(sandbox.Home, new Captured(), lifetime, feed);
+        await service.StartAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            Assert.True(await Settles(() => feed.IsRunning), "the mark was not taken before the bind");
+            lifetime.MarkStarted();
+
+            Assert.True(
+                await Settles(() => sink.Received.Any(entry => entry.Kind == TelemetryEventKind.ServerStart)),
+                "server-start was never delivered");
+        }
+        finally
+        {
+            await service.StopAsync(CancellationToken.None);
+        }
+    }
+
+    /// <summary>
     /// The no-resume contract. A tail that started at zero would replay the whole log at whatever
     /// is listening every time the server restarts, which for <c>file-touched</c> is thousands of
     /// requests describing edits from days ago.
