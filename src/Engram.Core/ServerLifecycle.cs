@@ -23,6 +23,12 @@ public enum StartOutcome
     AlreadyRunning,
     PortHeldByStranger,
     Failed,
+
+    /// <summary>
+    /// Something with no usable record is listening on the port and not answering. Nothing was launched:
+    /// a launch could only fail to bind (eng-82).
+    /// </summary>
+    PortHeld,
 }
 
 public sealed record StartResult(StartOutcome Outcome, PidFileRecord? Server, string Message);
@@ -31,6 +37,9 @@ public enum StopOutcome
 {
     Stopped,
     NothingRunning,
+
+    /// <summary>No record, and an unrecorded process holds the port. Reported, never signalled (D42).</summary>
+    PortHeld,
 }
 
 public sealed record StopResult(StopOutcome Outcome, string Message);
@@ -45,6 +54,13 @@ public enum ServerStatusKind
 
     /// <summary>Answering, and answering correctly, from a build that is not this one.</summary>
     VersionMismatch,
+
+    /// <summary>
+    /// No usable record, and a process is listening on this home's port and not answering. Found by
+    /// listener enumeration only: the case it exists for listened and never answered, so a connect
+    /// probe would call the port free (eng-82).
+    /// </summary>
+    PortHeld,
 }
 
 /// <summary>
@@ -56,11 +72,13 @@ public enum ServerStatusKind
 /// installed one while a working copy asks — and a status that called that "not running" was
 /// describing itself rather than the server.
 /// </param>
+/// <param name="Holder">The process holding the port, for <see cref="ServerStatusKind.PortHeld"/> only.</param>
 public sealed record StatusResult(
     ServerStatusKind Kind,
     PidFileRecord? Recorded,
     HealthResponsePayload? Health,
-    string? LaunchedFrom = null)
+    string? LaunchedFrom = null,
+    PortHolder? Holder = null)
 {
     /// <summary>
     /// Whether a server process is alive on this home, whatever shape it is in.
@@ -69,17 +87,28 @@ public sealed record StatusResult(
     /// The question anything asks before doing something a live server would fight over. Answering
     /// it with <c>Kind is Running</c> alone is how a caller ends up racing a server it decided was
     /// absent: a wedged one still holds whatever it loaded at startup, and one on another version
-    /// is simply up.
+    /// is simply up. A port holder counts too: it is a live process on this home's port, and what it
+    /// loaded at startup is unknown.
     /// </remarks>
     public bool ServerIsAlive =>
-        Kind is ServerStatusKind.Running or ServerStatusKind.VersionMismatch or ServerStatusKind.Wedged;
+        Kind is ServerStatusKind.Running or ServerStatusKind.VersionMismatch or ServerStatusKind.Wedged
+            or ServerStatusKind.PortHeld;
 }
 
 public sealed class ServerLifecycle(
     IProcessInspector processInspector,
     IServerHealthChecker healthChecker,
-    IServerLauncher launcher)
+    IServerLauncher launcher,
+    IPortInspector portInspector)
 {
+    /// <summary>The one wording of a held port, shared by <c>start</c>, <c>stop</c> and <c>status</c>.</summary>
+    public static string PortHeldMessage(int port, PortHolder holder)
+    {
+        ArgumentNullException.ThrowIfNull(holder);
+        var line = $"port {port} held by pid {holder.Pid}, not answering";
+        return holder.CommandLine is { Length: > 0 } command ? $"{line}: {command}" : line;
+    }
+
     public StartResult Start(EngramHome home, string executablePath, string ourVersion, int port, ServerLifecycleTimeouts timeouts)
     {
         var record = PidFile.Read(home);
@@ -106,27 +135,34 @@ public sealed class ServerLifecycle(
             }
         }
 
+        // A launch into a held port can only fail to bind, ten seconds later, with nothing said about
+        // who holds it. Asked once, before launching; a stranger that answers is left to DoStart.
+        if (SilentHolder(port, timeouts.SingleHealthCheckTimeout) is { } holder)
+        {
+            return new StartResult(StartOutcome.PortHeld, null, $"{PortHeldMessage(port, holder)}; nothing was started");
+        }
+
         return DoStart(home, executablePath, ourVersion, port, timeouts);
     }
 
-    public StopResult Stop(EngramHome home, ServerLifecycleTimeouts timeouts)
+    public StopResult Stop(EngramHome home, ServerLifecycleTimeouts timeouts, int port)
     {
         var record = PidFile.Read(home);
         if (record is null)
         {
-            return new StopResult(StopOutcome.NothingRunning, "engram is not running");
+            return NothingRecorded(port, timeouts, "engram is not running");
         }
 
         if (!processInspector.IsRunning(record.Pid))
         {
             PidFile.Delete(home);
-            return new StopResult(StopOutcome.NothingRunning, "engram is not running");
+            return NothingRecorded(port, timeouts, "engram is not running");
         }
 
         if (RecordedProcess(record) is null)
         {
             PidFile.Delete(home);
-            return new StopResult(StopOutcome.NothingRunning, "engram is not running (pid file referred to a different process)");
+            return NothingRecorded(port, timeouts, "engram is not running (pid file referred to a different process)");
         }
 
         TerminateAndWait(record.Pid, timeouts);
@@ -134,23 +170,24 @@ public sealed class ServerLifecycle(
         return new StopResult(StopOutcome.Stopped, "engram stopped");
     }
 
-    public StatusResult Status(EngramHome home, string ourVersion, TimeSpan healthCheckTimeout)
+    /// <param name="port">The configured port, asked about only when no usable record names one.</param>
+    public StatusResult Status(EngramHome home, string ourVersion, TimeSpan healthCheckTimeout, int port)
     {
         var record = PidFile.Read(home);
         if (record is null)
         {
-            return new StatusResult(ServerStatusKind.NotRunning, null, null);
+            return Unrecorded(ServerStatusKind.NotRunning, null, port, healthCheckTimeout);
         }
 
         if (!processInspector.IsRunning(record.Pid))
         {
-            return new StatusResult(ServerStatusKind.Stale, record, null);
+            return Unrecorded(ServerStatusKind.Stale, record, port, healthCheckTimeout);
         }
 
         var identity = RecordedProcess(record);
         if (identity is null)
         {
-            return new StatusResult(ServerStatusKind.Reused, record, null);
+            return Unrecorded(ServerStatusKind.Reused, record, port, healthCheckTimeout);
         }
 
         var outcome = healthChecker.Check(record.Port, healthCheckTimeout);
@@ -165,6 +202,35 @@ public sealed class ServerLifecycle(
         return outcome.Result!.Version == ourVersion
             ? new StatusResult(ServerStatusKind.Running, record, outcome.Result, identity.ExecutablePath)
             : new StatusResult(ServerStatusKind.VersionMismatch, record, outcome.Result, identity.ExecutablePath);
+    }
+
+    /// <summary>Today's answer for a missing or unusable record, unless a silent process holds the port.</summary>
+    private StatusResult Unrecorded(ServerStatusKind kind, PidFileRecord? record, int port, TimeSpan healthCheckTimeout) =>
+        SilentHolder(port, healthCheckTimeout) is { } holder
+            ? new StatusResult(ServerStatusKind.PortHeld, record, null, Holder: holder)
+            : new StatusResult(kind, record, null);
+
+    private StopResult NothingRecorded(int port, ServerLifecycleTimeouts timeouts, string message) =>
+        SilentHolder(port, timeouts.HealthCheckTimeout) is { } holder
+            ? new StopResult(StopOutcome.PortHeld, $"{PortHeldMessage(port, holder)}; not stopped, because no record names it")
+            : new StopResult(StopOutcome.NothingRunning, message);
+
+    /// <summary>
+    /// The listener on <paramref name="port"/>, when there is one and it gives no answer at all.
+    /// </summary>
+    /// <remarks>
+    /// Enumeration finds the holder; the health check only decides between the two reports. Something
+    /// that answers is not this case: an engram is handled by the callers as it always was, and a
+    /// stranger stays <see cref="StartOutcome.PortHeldByStranger"/>.
+    /// </remarks>
+    private PortHolder? SilentHolder(int port, TimeSpan healthCheckTimeout)
+    {
+        if (portInspector.HolderOf(port) is not { } holder)
+        {
+            return null;
+        }
+
+        return healthChecker.Check(port, healthCheckTimeout).Status == HealthCheckStatus.NoResponse ? holder : null;
     }
 
     private StartResult DoStart(EngramHome home, string executablePath, string ourVersion, int port, ServerLifecycleTimeouts timeouts)

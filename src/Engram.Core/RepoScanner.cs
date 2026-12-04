@@ -27,7 +27,13 @@ public enum ScanStop
     TimeBudget,
     FileCeiling,
     Unreadable,
+
+    /// <summary>The lister applied and failed before answering, so nothing was listed at all.</summary>
+    ListingFailed,
 }
+
+/// <summary>A lister that applies here and failed, as distinct from one that does not apply.</summary>
+internal sealed class FileListingFailedException(string message) : Exception(message);
 
 /// <summary>What a scan is allowed to spend before it gives up and says so.</summary>
 /// <remarks>
@@ -87,6 +93,7 @@ public sealed record RepoScan(
             ScanStop.TimeBudget => ", partial: the walk ran out of time",
             ScanStop.FileCeiling => ", partial: the walk hit its file ceiling",
             ScanStop.Unreadable => ", partial: the walk could not read a directory",
+            ScanStop.ListingFailed => ", partial: git was ended by a signal before it listed anything",
             _ => string.Empty,
         };
 
@@ -134,7 +141,17 @@ public static class RepoScanner
         var allowance = budget ?? ScanBudget.Default;
         var clock = Stopwatch.StartNew();
 
-        var listed = settings.UseGit ? (lister ?? new GitFileLister()).List(full) : null;
+        IReadOnlyList<string>? listed;
+        try
+        {
+            listed = settings.UseGit ? (lister ?? new GitFileLister()).List(full) : null;
+        }
+        catch (FileListingFailedException)
+        {
+            // Partial, never empty-and-complete: a complete scan of nothing reads as every file deleted (D53).
+            return new RepoScan(ScanSource.Git, [], new Dictionary<SkipReason, int>(), ScanStop.ListingFailed);
+        }
+
         var source = listed is null ? ScanSource.DirectoryWalk : ScanSource.Git;
 
         var files = new List<string>();
@@ -306,6 +323,16 @@ public sealed class GitFileLister : IFileLister
 {
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
 
+    private readonly string executable;
+
+    public GitFileLister()
+        : this("git")
+    {
+    }
+
+    /// <param name="executable">For tests that need a git which dies by a signal.</param>
+    internal GitFileLister(string executable) => this.executable = executable;
+
     public IReadOnlyList<string>? List(string root)
     {
         ArgumentNullException.ThrowIfNull(root);
@@ -317,11 +344,19 @@ public sealed class GitFileLister : IFileLister
 
         // -z because a path may legally contain a newline, and splitting on one would invent
         // two files that do not exist.
-        var output = Run(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard");
+        var (exitCode, output) = RunWithStatus(
+            root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], executable);
 
-        return output?
-            .Split('\0', StringSplitOptions.RemoveEmptyEntries)
-            .ToArray();
+        // A git that a signal ended answered nothing, and its empty stdout is not "no files". The
+        // case that forced this is a child the server's reaper killed before it reached exec (eng-82).
+        if (exitCode is { } code && ChildExit.DiedBySignal(code))
+        {
+            throw new FileListingFailedException($"git ls-files ended by signal {code - 128}");
+        }
+
+        return exitCode == 0
+            ? output.Split('\0', StringSplitOptions.RemoveEmptyEntries).ToArray()
+            : null;
     }
 
     /// <summary>

@@ -15,10 +15,11 @@ internal static class StopCommand
         var home = EngramHome.ResolveFromProcess(homePath);
         var executablePath = ExecutablePath.Current;
 
-        var lifecycle = new ServerLifecycle(new ProcessInspector(), new HttpServerHealthChecker(), new ProcessServerLauncher());
-        var result = lifecycle.Stop(home, ServerLifecycleTimeouts.Default);
+        var lifecycle = new ServerLifecycle(
+            new ProcessInspector(), new HttpServerHealthChecker(), new ProcessServerLauncher(), new PortInspector());
+        var result = lifecycle.Stop(home, ServerLifecycleTimeouts.Default, ServerPort.Resolve(null));
 
         stdout.WriteLine(result.Message);
-        return 0;
+        return result.Outcome == StopOutcome.PortHeld ? 1 : 0;
     }
 }

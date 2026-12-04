@@ -148,7 +148,7 @@ public class WebhookServiceTests
         SandboxHome sandbox, Func<Task> body, bool expectsToDeliver = true)
     {
         var log = new Captured();
-        var service = new WebhookService(sandbox.Home, log);
+        var service = new WebhookService(sandbox.Home, log, FakeLifetime.AlreadyStarted());
         await service.StartAsync(CancellationToken.None).ConfigureAwait(false);
 
         // StartAsync promises only that ExecuteAsync was handed to the scheduler, not that it has

@@ -37,6 +37,7 @@ namespace Engram.Cli;
 internal sealed class WebhookService(
     EngramHome home,
     ILogger<WebhookService> logger,
+    IHostApplicationLifetime lifetime,
     TelemetryFeed? sharedFeed = null) : BackgroundService
 {
     internal static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
@@ -51,6 +52,11 @@ internal sealed class WebhookService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (!await ServerStarted.WaitAsync(lifetime, stoppingToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
         var settings = WebhookSettings.Read(ConfigFile.Load(home.ConfigPath));
 
         foreach (var problem in settings.Problems)

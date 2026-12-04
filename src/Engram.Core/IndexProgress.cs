@@ -129,6 +129,19 @@ public sealed record IndexProgress(
         }
     }
 
+    /// <summary>
+    /// Removes the note only when <paramref name="pid"/> wrote it. The one ownership test, used by the
+    /// server at shutdown and by the freshness loop on its way out, so a process that failed to bind
+    /// never deletes the note of the server that holds the port (eng-82).
+    /// </summary>
+    public static void ClearIfOwnedBy(EngramHome home, int pid)
+    {
+        if (Read(home)?.Pid == pid)
+        {
+            Clear(home);
+        }
+    }
+
     /// <summary>Removes the note, so a stopped server does not leave one claiming to be current.</summary>
     public static void Clear(EngramHome home)
     {
