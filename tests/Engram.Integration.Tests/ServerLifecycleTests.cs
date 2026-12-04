@@ -31,7 +31,7 @@ public class ServerLifecycleTests
         var inspector = new FakeProcessInspector();
         var health = new FakeServerHealthChecker();
         var launcher = new FakeServerLauncher();
-        return (new ServerLifecycle(inspector, health, launcher), inspector, health, launcher);
+        return (new ServerLifecycle(inspector, health, launcher, new FakePortInspector()), inspector, health, launcher);
     }
 
     private static HealthCheckOutcome Healthy(int pid, int port, string version, DateTimeOffset startTime) =>
@@ -258,7 +258,7 @@ public class ServerLifecycleTests
         using var sandbox = new SandboxHome();
         var (lifecycle, inspector, _, _) = CreateLifecycle();
 
-        var result = lifecycle.Stop(sandbox.Home, FastTimeouts);
+        var result = lifecycle.Stop(sandbox.Home, FastTimeouts, 7433);
 
         Assert.Equal(StopOutcome.NothingRunning, result.Outcome);
         Assert.Empty(inspector.TerminateCalls);
@@ -272,7 +272,7 @@ public class ServerLifecycleTests
         PidFile.Write(sandbox.Home, new PidFileRecord(321, 7433, Version, StartTime));
         var (lifecycle, inspector, _, _) = CreateLifecycle();
 
-        var result = lifecycle.Stop(sandbox.Home, FastTimeouts);
+        var result = lifecycle.Stop(sandbox.Home, FastTimeouts, 7433);
 
         Assert.Equal(StopOutcome.NothingRunning, result.Outcome);
         Assert.Empty(inspector.TerminateCalls);
@@ -289,7 +289,7 @@ public class ServerLifecycleTests
         inspector.SetAlive(654, new ProcessIdentity(ExePath, StartTime, Token));
         inspector.DieOnTerminate.Add(654);
 
-        var result = lifecycle.Stop(sandbox.Home, FastTimeouts);
+        var result = lifecycle.Stop(sandbox.Home, FastTimeouts, 7433);
 
         Assert.Equal(StopOutcome.Stopped, result.Outcome);
         Assert.Equal([654], inspector.TerminateCalls);
@@ -305,7 +305,7 @@ public class ServerLifecycleTests
         var (lifecycle, inspector, _, _) = CreateLifecycle();
         inspector.SetAlive(654, new ProcessIdentity(ExePath, StartTime, Token));
 
-        var result = lifecycle.Stop(sandbox.Home, FastTimeouts);
+        var result = lifecycle.Stop(sandbox.Home, FastTimeouts, 7433);
 
         Assert.Equal(StopOutcome.Stopped, result.Outcome);
         Assert.Equal([654], inspector.TerminateCalls);
@@ -326,7 +326,7 @@ public class ServerLifecycleTests
         inspector.SetAlive(654, new ProcessIdentity(ExePath, StartTime, Token));
         inspector.LingerAfterKill.Add(654);
 
-        var result = lifecycle.Stop(sandbox.Home, FastTimeouts);
+        var result = lifecycle.Stop(sandbox.Home, FastTimeouts, 7433);
 
         Assert.Equal(StopOutcome.Stopped, result.Outcome);
         Assert.Equal([654], inspector.TerminateCalls);
@@ -348,7 +348,7 @@ public class ServerLifecycleTests
         var (lifecycle, inspector, _, _) = CreateLifecycle();
         inspector.SetAlive(321, new ProcessIdentity(OtherExePath, StartTime.AddMinutes(5), OtherToken));
 
-        var result = lifecycle.Stop(sandbox.Home, FastTimeouts);
+        var result = lifecycle.Stop(sandbox.Home, FastTimeouts, 7433);
 
         Assert.Equal(StopOutcome.NothingRunning, result.Outcome);
         Assert.Empty(inspector.TerminateCalls);
@@ -373,7 +373,7 @@ public class ServerLifecycleTests
         var (lifecycle, inspector, _, _) = CreateLifecycle();
         inspector.SetAlive(321, new ProcessIdentity(OtherExePath, StartTime, Token));
 
-        var result = lifecycle.Stop(sandbox.Home, FastTimeouts);
+        var result = lifecycle.Stop(sandbox.Home, FastTimeouts, 7433);
 
         Assert.Equal(StopOutcome.Stopped, result.Outcome);
         Assert.Equal([321], inspector.TerminateCalls);
@@ -386,7 +386,7 @@ public class ServerLifecycleTests
         using var sandbox = new SandboxHome();
         var (lifecycle, inspector, _, launcher) = CreateLifecycle();
 
-        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout);
+        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout, 7433);
 
         Assert.Equal(ServerStatusKind.NotRunning, status.Kind);
         Assert.Empty(inspector.TerminateCalls);
@@ -401,7 +401,7 @@ public class ServerLifecycleTests
         PidFile.Write(sandbox.Home, new PidFileRecord(1, 7433, Version, StartTime));
         var (lifecycle, inspector, _, launcher) = CreateLifecycle();
 
-        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout);
+        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout, 7433);
 
         Assert.Equal(ServerStatusKind.Stale, status.Kind);
         Assert.NotNull(PidFile.Read(sandbox.Home));
@@ -418,7 +418,7 @@ public class ServerLifecycleTests
         inspector.SetAlive(2, new ProcessIdentity(ExePath, StartTime, Token));
         health.Enqueue(Healthy(2, 7433, Version, StartTime));
 
-        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout);
+        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout, 7433);
 
         Assert.Equal(ServerStatusKind.Running, status.Kind);
         Assert.Equal(2, status.Health!.Pid);
@@ -434,7 +434,7 @@ public class ServerLifecycleTests
         inspector.SetAlive(3, new ProcessIdentity(ExePath, StartTime, Token));
         health.Enqueue(new HealthCheckOutcome(HealthCheckStatus.NoResponse, null));
 
-        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout);
+        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout, 7433);
 
         Assert.Equal(ServerStatusKind.Wedged, status.Kind);
         Assert.Empty(inspector.TerminateCalls);
@@ -468,7 +468,7 @@ public class ServerLifecycleTests
         var (lifecycle, inspector, _, _) = CreateLifecycle();
         inspector.SetAlive(4, new ProcessIdentity(OtherExePath, StartTime.AddMinutes(5), OtherToken));
 
-        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout);
+        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout, 7433);
 
         Assert.Equal(ServerStatusKind.Reused, status.Kind);
         Assert.False(status.ServerIsAlive);
@@ -490,7 +490,7 @@ public class ServerLifecycleTests
         inspector.SetAlive(5, new ProcessIdentity(OtherExePath, StartTime, Token));
         health.Enqueue(Healthy(pid: 5, port: 7433, Version, StartTime));
 
-        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout);
+        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout, 7433);
 
         Assert.Equal(ServerStatusKind.Running, status.Kind);
         Assert.True(status.ServerIsAlive);
@@ -518,7 +518,7 @@ public class ServerLifecycleTests
         inspector.SetAlive(6, new ProcessIdentity(null, StartTime, Token));
         health.Enqueue(Healthy(pid: 6, port: 7433, Version, StartTime));
 
-        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout);
+        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout, 7433);
 
         Assert.Equal(ServerStatusKind.Running, status.Kind);
         Assert.True(status.ServerIsAlive);
@@ -540,7 +540,7 @@ public class ServerLifecycleTests
         inspector.SetAlive(7, new ProcessIdentity(null, StartTime, Token));
         inspector.DieOnTerminate.Add(7);
 
-        var result = lifecycle.Stop(sandbox.Home, FastTimeouts);
+        var result = lifecycle.Stop(sandbox.Home, FastTimeouts, 7433);
 
         Assert.Equal(StopOutcome.Stopped, result.Outcome);
         Assert.Equal([7], inspector.TerminateCalls);
@@ -567,7 +567,7 @@ public class ServerLifecycleTests
         inspector.SetAlive(11, new ProcessIdentity(ExePath, StartTime.AddTicks(LinuxSkewTicks), Token));
         health.Enqueue(Healthy(pid: 11, port: 7433, Version, StartTime));
 
-        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout);
+        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout, 7433);
 
         Assert.Equal(ServerStatusKind.Running, status.Kind);
         Assert.True(status.ServerIsAlive);
@@ -582,7 +582,7 @@ public class ServerLifecycleTests
         inspector.SetAlive(12, new ProcessIdentity(ExePath, StartTime.AddTicks(LinuxSkewTicks), Token));
         inspector.DieOnTerminate.Add(12);
 
-        var result = lifecycle.Stop(sandbox.Home, FastTimeouts);
+        var result = lifecycle.Stop(sandbox.Home, FastTimeouts, 7433);
 
         Assert.Equal(StopOutcome.Stopped, result.Outcome);
         Assert.Equal([12], inspector.TerminateCalls);
@@ -607,7 +607,7 @@ public class ServerLifecycleTests
         var (lifecycle, inspector, _, _) = CreateLifecycle();
         inspector.SetAlive(13, new ProcessIdentity(ExePath, StartTime, OtherToken));
 
-        var result = lifecycle.Stop(sandbox.Home, FastTimeouts);
+        var result = lifecycle.Stop(sandbox.Home, FastTimeouts, 7433);
 
         Assert.Equal(StopOutcome.NothingRunning, result.Outcome);
         Assert.Empty(inspector.TerminateCalls);
@@ -631,7 +631,7 @@ public class ServerLifecycleTests
         inspector.SetAlive(14, new ProcessIdentity(ExePath, StartTime, OtherToken));
         health.Enqueue(Healthy(pid: 14, port: 7433, Version, StartTime));
 
-        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout);
+        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout, 7433);
 
         Assert.Equal(ServerStatusKind.Running, status.Kind);
     }
@@ -645,7 +645,7 @@ public class ServerLifecycleTests
         var (lifecycle, inspector, _, _) = CreateLifecycle();
         inspector.SetAlive(15, new ProcessIdentity(ExePath, StartTime.AddTicks(1), Token));
 
-        var result = lifecycle.Stop(sandbox.Home, FastTimeouts);
+        var result = lifecycle.Stop(sandbox.Home, FastTimeouts, 7433);
 
         Assert.Equal(StopOutcome.NothingRunning, result.Outcome);
         Assert.Empty(inspector.TerminateCalls);
@@ -669,7 +669,7 @@ public class ServerLifecycleTests
         inspector.SetAlive(6, new ProcessIdentity(ExePath, StartTime, Token));
         health.Enqueue(Healthy(pid: 6, port: 7433, "0.0.9", StartTime));
 
-        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout);
+        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout, 7433);
 
         Assert.Equal(ServerStatusKind.VersionMismatch, status.Kind);
         Assert.True(status.ServerIsAlive);
@@ -693,7 +693,7 @@ public class ServerLifecycleTests
         inspector.SetAlive(7, new ProcessIdentity(ExePath, StartTime, Token));
         health.Enqueue(new HealthCheckOutcome(HealthCheckStatus.NoResponse, null));
 
-        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout);
+        var status = lifecycle.Status(sandbox.Home, Version, FastTimeouts.HealthCheckTimeout, 7433);
 
         Assert.Equal(ServerStatusKind.Wedged, status.Kind);
         Assert.True(status.ServerIsAlive);

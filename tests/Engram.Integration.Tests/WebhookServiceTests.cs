@@ -148,7 +148,7 @@ public class WebhookServiceTests
         SandboxHome sandbox, Func<Task> body, bool expectsToDeliver = true)
     {
         var log = new Captured();
-        var service = new WebhookService(sandbox.Home, log);
+        var service = new WebhookService(sandbox.Home, log, FakeLifetime.AlreadyStarted());
         await service.StartAsync(CancellationToken.None).ConfigureAwait(false);
 
         // StartAsync promises only that ExecuteAsync was handed to the scheduler, not that it has
@@ -197,6 +197,38 @@ public class WebhookServiceTests
             Assert.Equal(TelemetryEventKind.Remember, record.Kind);
             Assert.Equal("a thing worth keeping", record.Query);
         });
+    }
+
+    /// <summary>
+    /// Slice C's webhook exception: the mark is taken before the bind, so server-start — appended inside
+    /// an ApplicationStarted callback registered before the service, as serve does — is delivered.
+    /// Falsify by moving the ServerStarted gate above HoldForWebhook in WebhookService.ExecuteAsync.
+    /// </summary>
+    [Fact]
+    public async Task ServerStart_AppendedWhenTheBindSucceeds_IsDelivered()
+    {
+        using var sandbox = new SandboxHome(initialize: false);
+        using var sink = new Sink();
+        Configure(sandbox, $"[webhook]\nurl = \"{sink.Url}\"\n");
+
+        using var lifetime = new FakeLifetime();
+        lifetime.ApplicationStarted.Register(() => Record(sandbox, TelemetryEventKind.ServerStart, null));
+        var feed = new TelemetryFeed(sandbox.Home);
+        using var service = new WebhookService(sandbox.Home, new Captured(), lifetime, feed);
+        await service.StartAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            Assert.True(await Settles(() => feed.IsRunning), "the mark was not taken before the bind");
+            lifetime.MarkStarted();
+
+            Assert.True(
+                await Settles(() => sink.Received.Any(entry => entry.Kind == TelemetryEventKind.ServerStart)),
+                "server-start was never delivered");
+        }
+        finally
+        {
+            await service.StopAsync(CancellationToken.None);
+        }
     }
 
     /// <summary>

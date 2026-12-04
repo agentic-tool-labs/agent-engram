@@ -133,7 +133,7 @@ public class TelemetryFeedTests
         using var sandbox = new SandboxHome(initialize: false);
         var probe = new Probe();
         var feed = new TelemetryFeed(sandbox.Home, openReader: probe.Factory);
-        var service = new WebhookService(sandbox.Home, NullLogger<WebhookService>.Instance, feed);
+        var service = new WebhookService(sandbox.Home, NullLogger<WebhookService>.Instance, FakeLifetime.AlreadyStarted(), feed);
 
         await service.StartAsync(CancellationToken.None);
         Record(sandbox, TelemetryEventKind.Remember, query: "unread");
@@ -151,7 +151,7 @@ public class TelemetryFeedTests
     {
         using var sandbox = new SandboxHome(initialize: false);
         var feed = new TelemetryFeed(sandbox.Home);
-        var service = new WebhookService(sandbox.Home, NullLogger<WebhookService>.Instance, feed);
+        var service = new WebhookService(sandbox.Home, NullLogger<WebhookService>.Instance, FakeLifetime.AlreadyStarted(), feed);
 
         await service.StartAsync(CancellationToken.None);
         try
@@ -288,7 +288,7 @@ public class TelemetryFeedTests
         File.WriteAllText(sandbox.Home.ConfigPath, $"[webhook]\nurl = \"{sink.Url}\"\ntimeout_ms = 30000\n");
         var probe = new Probe();
         var feed = new TelemetryFeed(sandbox.Home, openReader: probe.Factory);
-        var service = new WebhookService(sandbox.Home, NullLogger<WebhookService>.Instance, feed);
+        var service = new WebhookService(sandbox.Home, NullLogger<WebhookService>.Instance, FakeLifetime.AlreadyStarted(), feed);
 
         await service.StartAsync(CancellationToken.None);
         try
@@ -320,7 +320,7 @@ public class TelemetryFeedTests
         using var sink = new HangingSink();
         File.WriteAllText(sandbox.Home.ConfigPath, $"[webhook]\nurl = \"{sink.Url}\"\ntimeout_ms = 30000\n");
         var feed = new TelemetryFeed(sandbox.Home);
-        var service = new WebhookService(sandbox.Home, NullLogger<WebhookService>.Instance, feed);
+        var service = new WebhookService(sandbox.Home, NullLogger<WebhookService>.Instance, FakeLifetime.AlreadyStarted(), feed);
 
         await service.StartAsync(CancellationToken.None);
         try

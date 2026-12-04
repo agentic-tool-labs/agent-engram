@@ -69,8 +69,9 @@ public sealed class IndexFreshness(EngramHome home, Action<string>? log = null)
         log?.Invoke("Index freshness service stopped.");
 
         // Removed rather than stamped "stopped", same reasoning as EmbeddingProgress: a note left
-        // behind carries a timestamp that was true when written, and absent is unambiguous.
-        IndexProgress.Clear(home);
+        // behind carries a timestamp that was true when written, and absent is unambiguous. Only our
+        // own: another process may be the one the note describes.
+        IndexProgress.ClearIfOwnedBy(home, Environment.ProcessId);
     }
 
     /// <summary>

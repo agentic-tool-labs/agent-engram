@@ -32,7 +32,8 @@ public sealed record IndexOptions(
     ScanBudget? Budget = null,
     bool AllowFullScanDue = true,
     SpoolQueue? Queue = null,
-    string? EnrolledIdentity = null);
+    string? EnrolledIdentity = null,
+    IFileLister? Lister = null);
 
 public sealed record IndexReport(
     string RepoPath,
@@ -212,7 +213,7 @@ public static class CodeIndexer
 
         if (full)
         {
-            var scan = RepoScanner.Scan(root, settings, budget: options.Budget ?? ScanBudget.Default);
+            var scan = RepoScanner.Scan(root, settings, options.Lister, options.Budget ?? ScanBudget.Default);
             var onDisk = new HashSet<string>(scan.Files, StringComparer.Ordinal);
             targets = [.. scan.Files];
 

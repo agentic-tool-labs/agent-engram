@@ -539,6 +539,41 @@ public class CodeIndexerTests
         }
     }
 
+    /// <summary>
+    /// Invariant 6 of eng-82: a git that a signal ended — as the server's reaper ends a child stuck
+    /// before exec — is a failed listing, so the indexer derives nothing from it, even when a file
+    /// really is gone. Falsify by deleting the DiedBySignal throw in GitFileLister.List: the listing
+    /// then reads as "not a checkout", the walk misses Program.cs, and it is retracted.
+    /// </summary>
+    [Fact]
+    public void KilledGit_IsAFailedListing_AndDeletesNothing()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "no signals on Windows");
+
+        using var sandbox = new SandboxHome();
+        var repo = CreateFixture(sandbox);
+        using var connection = EngramDatabase.OpenInitialized(sandbox.Home);
+        Index(connection, sandbox, repo, apply: true);
+
+        var before = CodeFacts(connection).Count;
+        Assert.True(before > 0, "the fixture has to be indexed for this to prove anything");
+
+        File.Delete(Path.Combine(repo, "Program.cs"));
+        var killedGit = SignalDyingExecutable.Create(sandbox.Home.Root, "git");
+
+        var report = CodeIndexer.Index(
+            connection,
+            sandbox.Home,
+            ConfigFile.Empty,
+            IndexingSettings.Default,
+            new IndexOptions(repo, Apply: true, Drain: false, Full: true, Lister: new GitFileLister(killedGit)),
+            DateTimeOffset.UtcNow);
+
+        Assert.Equal(0, report.Deleted);
+        Assert.Equal(before, CodeFacts(connection).Count);
+        Assert.Contains(report.Notes, note => note.Contains("ended by a signal", StringComparison.Ordinal));
+    }
+
     private static string CreateFixture(SandboxHome sandbox)
     {
         var repo = Path.Combine(sandbox.Home.Root, "fixture-repo");

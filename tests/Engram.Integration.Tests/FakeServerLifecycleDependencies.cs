@@ -69,6 +69,27 @@ internal sealed class FakeServerHealthChecker : IServerHealthChecker
         _responses.Count > 0 ? _responses.Dequeue() : Default;
 }
 
+internal sealed class FakePortInspector : IPortInspector
+{
+    public PortHolder? Holder { get; set; }
+
+    /// <summary>For a path that must never ask about the port: any call fails the test.</summary>
+    public bool ThrowIfAsked { get; set; }
+
+    public int Calls { get; private set; }
+
+    public PortHolder? HolderOf(int port)
+    {
+        Calls++;
+        if (ThrowIfAsked)
+        {
+            throw new InvalidOperationException($"the port inspector was consulted about port {port}");
+        }
+
+        return Holder;
+    }
+}
+
 internal sealed class FakeServerLauncher : IServerLauncher
 {
     public int LaunchCount { get; private set; }

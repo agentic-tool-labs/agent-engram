@@ -500,8 +500,10 @@ public static class Diagnostics
 
     private static Diagnosis CheckServer(EngramHome home, ServerLifecycle? lifecycle, string? executablePath)
     {
-        lifecycle ??= new ServerLifecycle(new ProcessInspector(), new HttpServerHealthChecker(), new ProcessServerLauncher());
-        var status = lifecycle.Status(home, EngramVersion.Current, HealthDeadline);
+        lifecycle ??= new ServerLifecycle(
+            new ProcessInspector(), new HttpServerHealthChecker(), new ProcessServerLauncher(), new PortInspector());
+        var port = ServerPort.Resolve(null);
+        var status = lifecycle.Status(home, EngramVersion.Current, HealthDeadline, port);
         var asking = executablePath ?? Environment.ProcessPath ?? string.Empty;
 
         // Only worth a word when it is not the binary being asked — then it explains a surprising
@@ -551,6 +553,14 @@ public static class Diagnostics
                 DiagnosisState.Warn,
                 "not running — the recorded pid now belongs to something else",
                 "engram start clears it"),
+
+            // Broken, unlike Off: nobody chose this, nothing degrades gracefully, and the MCP tools are
+            // dead until someone acts. Naming the kill is all doctor does; it only reads (D37).
+            ServerStatusKind.PortHeld => new Diagnosis(
+                "server",
+                DiagnosisState.Broken,
+                $"{ServerLifecycle.PortHeldMessage(port, status.Holder!)} — no record names it, so engram will not start or stop it",
+                $"kill -9 {status.Holder!.Pid}, then engram start"),
 
             _ => new Diagnosis("server", DiagnosisState.Warn, "in a state this check does not name"),
         };

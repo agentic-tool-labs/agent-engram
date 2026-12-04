@@ -7377,3 +7377,50 @@ showed 1.4.0 read from the folder. That file says what was once cached, not what
 
 **Rejected.** Making `install.sh` run `claude plugin update` for an installed plugin. Nothing showed
 the installer leaves a stale plugin; the stale number was the cache record above.
+
+## D109 — The server reaps children stuck before `exec`, and the CLI names an unrecorded port holder
+
+**The problem (eng-82).** `engram serve` launches git and the Roslyn sidecar with `fork` + `execve`.
+On 2026-11-30 a forked child stuck in the allocator's fork handler before `exec`. It kept the
+server's executable, command line and listening socket. After the server died the child held port
+7433 for days: 307 starts failed to bind while `status` and `doctor` said "not running", because
+with no pid record nothing looked at the port.
+
+**Measured before building** (a `pthread_atfork` child handler that never returns, on macOS arm64):
+- `Process.Start` in the parent does not return while the child is stuck. Once the child is
+  SIGKILLed it returns a `Process` with exit code 137; it does not throw.
+- A second `Process.Start` on another thread blocks for as long as the first, and finishes in the
+  same millisecond. One stuck child stops every launch in the process.
+- `proc_pidpath` of the stuck child equals the parent's path. A child that has exec'd
+  `/bin/sh -c "sleep 30"` reports `/bin/sleep`.
+
+**The design.**
+- *A reaper inside `serve`.* Every 5 s, `StuckChildReaperService` lists this process's direct
+  children and SIGKILLs one whose executable path equals ours and that is older than 10 s, with one
+  warning line. It never launches a process: libproc on macOS, `/proc` on Linux, nothing on
+  Windows. The rule is `StuckChildReaper.Sweep`, behind `IChildProcessTable`, driven by a fake at
+  tier 2. A child whose path or age cannot be read is left alone.
+- *A killed child is a failure at both call sites.* A git that a signal ended is a failed listing:
+  `RepoScanner.Scan` returns `ScanStop.ListingFailed`, which is partial, so the indexer deletes
+  nothing (D53). A sidecar that a signal ended returns no analysis. "Ended by a signal" is an exit
+  code from 129 to 192; git's own fatal exit is 128 and still means "not a checkout".
+- *The CLI names the holder.* `IPortInspector` lists who listens on the port (`lsof` plus `ps` on
+  macOS, `/proc` on Linux). It runs only in the short-lived CLI. With no usable record, a listener
+  that gives no answer at all is `ServerStatusKind.PortHeld`, and `ServerIsAlive` counts it (D38).
+  `start` refuses at once without launching; `stop` and `restart` report it and signal nothing
+  (D42); `doctor`'s server row is `Broken` and names `kill -9 <pid>`. A listener that answers is not
+  this case: an engram is handled as before, a stranger stays `PortHeldByStranger`. Detection is by
+  enumeration, never a connect probe, because the stuck child listened and never answered.
+- *A `serve` that cannot bind does no work.* Hosted services start before Kestrel binds, so the
+  backlog, freshness, webhook and reaper services wait for `ApplicationStarted`. A failed bind
+  never fires it. `server-stop` is written only by a process that wrote `server-start`, and
+  freshness clears `indexing.json` only when its own pid wrote it.
+
+**Not changed.** `Start` still terminates a recorded, token-matched server after one failed health
+check. The telemetry does not support that kill as the cause of the incident. A server killed
+within 15 s of a stuck fork still leaves the child holding the port; `doctor` and `start` now name
+it. Whether `stop` may kill an unrecorded holder is open for the user; the default is to report.
+
+**Rejected.** Replacing `fork` with `posix_spawn` or a pre-forked helper at every call site. The
+reaper contains the damage for every site with less code. Revisit if the deadlock turns out to be
+frequent.

@@ -213,12 +213,14 @@ public static class EmbedCommand
         var lifecycle = new ServerLifecycle(
             new ProcessInspector(),
             new HttpServerHealthChecker(),
-            new ProcessServerLauncher());
+            new ProcessServerLauncher(),
+            new PortInspector());
 
         if (lifecycle.Status(
                 home,
                 EngramVersion.Current,
-                ServerLifecycleTimeouts.Default.HealthCheckTimeout)
+                ServerLifecycleTimeouts.Default.HealthCheckTimeout,
+                ServerPort.Resolve(null))
             .ServerIsAlive)
         {
             stderr.WriteLine("error: the server is running, and it embeds from the model it loaded at startup.");
@@ -313,12 +315,14 @@ public static class EmbedCommand
         var lifecycle = new ServerLifecycle(
             new ProcessInspector(),
             new HttpServerHealthChecker(),
-            new ProcessServerLauncher());
+            new ProcessServerLauncher(),
+            new PortInspector());
 
         if (lifecycle.Status(
                 home,
                 EngramVersion.Current,
-                ServerLifecycleTimeouts.Default.HealthCheckTimeout)
+                ServerLifecycleTimeouts.Default.HealthCheckTimeout,
+                ServerPort.Resolve(null))
             .ServerIsAlive)
         {
             stderr.WriteLine("error: the server is running, and it owns vector production via EmbeddingBacklog.");

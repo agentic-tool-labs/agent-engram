@@ -35,7 +35,8 @@ internal static class StartCommand
         var home = EngramHome.ResolveFromProcess(homePath);
         var executablePath = ExecutablePath.Current;
 
-        var lifecycle = new ServerLifecycle(new ProcessInspector(), new HttpServerHealthChecker(), new ProcessServerLauncher());
+        var lifecycle = new ServerLifecycle(
+            new ProcessInspector(), new HttpServerHealthChecker(), new ProcessServerLauncher(), new PortInspector());
         var result = lifecycle.Start(home, executablePath, EngramVersion.Current, resolvedPort, ServerLifecycleTimeouts.Default);
 
         switch (result.Outcome)

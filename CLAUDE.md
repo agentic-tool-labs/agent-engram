@@ -934,6 +934,16 @@ mark would spend memory-guard's one deny. A mod-sourced `session-start` writes n
 stand its own calls down. Without `--source` only classic `session-start` reads the file, to skip a
 duplicate line on resume, `/clear` or compaction; `file-touched`'s classic path is untouched (D107).
 
+**The server reaps only its own children stuck before `exec`, and the reaper never forks.** A child
+forked by `serve` that never reached `exec` kept the port after the server died, and every start
+failed to bind for days (eng-82). `StuckChildReaperService` kills a child only when all four hold:
+its parent is this process, its executable path equals ours (a child that exec'd git or the sidecar
+differs), it is older than 10 s, and the signal is SIGKILL (the stuck child ignored SIGTERM). A child
+whose path or age cannot be read is left alone. The reaper reads libproc or `/proc` and may never
+launch a process: `lsof`, `ps` and `pgrep` belong to the CLI's `IPortInspector`, which `serve` never
+calls. A git or sidecar that a signal ended is a failure, never an empty answer. Every background
+service waits for `ApplicationStarted`, so a `serve` that cannot bind does no work (D109).
+
 **Background work yields to the model, and never for longer than its cap.** The server counts
 foreground work in `ForegroundWork`, entered in exactly two places: a call-tool filter for MCP and
 the `/mod/v1` route for every op that is not a lookup. Never per tool, so a new tool cannot forget

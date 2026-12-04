@@ -54,7 +54,8 @@ public sealed class DiagnosticsTests : IDisposable
             repoRoot,
             // Nothing real: a doctor run must not depend on whether a server happens to be up on
             // the machine running the tests.
-            lifecycle ?? new ServerLifecycle(new FakeProcessInspector(), new FakeServerHealthChecker(), new FakeServerLauncher()),
+            lifecycle ?? new ServerLifecycle(
+                new FakeProcessInspector(), new FakeServerHealthChecker(), new FakeServerLauncher(), new FakePortInspector()),
             reachOut,
             executablePath: "/nonexistent/engram",
 
@@ -104,7 +105,7 @@ public sealed class DiagnosticsTests : IDisposable
             HealthCheckStatus.Healthy,
             new HealthResponsePayload(4242, 7433, version, started)));
 
-        return new ServerLifecycle(inspector, health, new FakeServerLauncher());
+        return new ServerLifecycle(inspector, health, new FakeServerLauncher(), new FakePortInspector());
     }
 
     /// <summary>

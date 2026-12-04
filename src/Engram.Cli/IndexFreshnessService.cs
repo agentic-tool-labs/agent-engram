@@ -15,10 +15,15 @@ namespace Engram.Cli;
 /// restarted, rather than picking up a change mid-run.
 /// </remarks>
 internal sealed class IndexFreshnessService(
-    EngramHome home, ILogger<IndexFreshnessService> logger) : BackgroundService
+    EngramHome home, ILogger<IndexFreshnessService> logger, IHostApplicationLifetime lifetime) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (!await ServerStarted.WaitAsync(lifetime, stoppingToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
         var settings = IndexingSettings.Read(ConfigFile.Load(home.ConfigPath));
 
         if (!settings.AutoIndexInBackground)

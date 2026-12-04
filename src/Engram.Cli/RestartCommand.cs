@@ -35,10 +35,18 @@ internal static class RestartCommand
         var home = EngramHome.ResolveFromProcess(homePath);
         var executablePath = ExecutablePath.Current;
 
-        var lifecycle = new ServerLifecycle(new ProcessInspector(), new HttpServerHealthChecker(), new ProcessServerLauncher());
+        var lifecycle = new ServerLifecycle(
+            new ProcessInspector(), new HttpServerHealthChecker(), new ProcessServerLauncher(), new PortInspector());
 
-        var stopResult = lifecycle.Stop(home, ServerLifecycleTimeouts.Default);
+        var stopResult = lifecycle.Stop(home, ServerLifecycleTimeouts.Default, resolvedPort);
         stdout.WriteLine(stopResult.Message);
+
+        // Nothing was stopped and the port is still held: a start could only fail to bind, and Start
+        // would refuse it anyway after asking again.
+        if (stopResult.Outcome == StopOutcome.PortHeld)
+        {
+            return 1;
+        }
 
         var result = lifecycle.Start(home, executablePath, EngramVersion.Current, resolvedPort, ServerLifecycleTimeouts.Default);
 

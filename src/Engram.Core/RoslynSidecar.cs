@@ -118,6 +118,13 @@ public static class RoslynSidecar
                 return null;
             }
 
+            // A sidecar a signal ended is a failed analysis, never an empty one — including one the
+            // server's reaper killed before it reached exec, which printed nothing at all (eng-82).
+            if (ChildExit.DiedBySignal(process.ExitCode))
+            {
+                return null;
+            }
+
             var results = new Dictionary<string, DeepAnalysis>(StringComparer.Ordinal);
             foreach (var line in stdout.GetAwaiter().GetResult().Split('\n', StringSplitOptions.RemoveEmptyEntries))
             {

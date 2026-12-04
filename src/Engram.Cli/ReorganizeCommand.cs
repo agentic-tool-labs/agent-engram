@@ -133,8 +133,10 @@ internal static partial class ReorganizeCommand
 
         // Only --apply refuses: a dry run only reads, and the capture list has to be reviewable
         // without stopping memory for every session (D87 ruling 2; D38/D42 for the apply).
-        var lifecycle = new ServerLifecycle(new ProcessInspector(), new HttpServerHealthChecker(), new ProcessServerLauncher());
-        var serverAlive = lifecycle.Status(home, EngramVersion.Current, ServerLifecycleTimeouts.Default.HealthCheckTimeout).ServerIsAlive;
+        var lifecycle = new ServerLifecycle(
+            new ProcessInspector(), new HttpServerHealthChecker(), new ProcessServerLauncher(), new PortInspector());
+        var serverAlive = lifecycle.Status(
+            home, EngramVersion.Current, ServerLifecycleTimeouts.Default.HealthCheckTimeout, ServerPort.Resolve(null)).ServerIsAlive;
         if (serverAlive && apply)
         {
             stderr.WriteLine("error: the server is running, and its recall and embedding backlog read these rows.");

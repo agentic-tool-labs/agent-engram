@@ -149,7 +149,7 @@ public class IndexFreshnessTests
         Configure(sandbox, autoIndexInBackground: false);
 
         var log = new Captured();
-        var service = new IndexFreshnessService(sandbox.Home, log);
+        var service = new IndexFreshnessService(sandbox.Home, log, FakeLifetime.AlreadyStarted());
 
         await service.StartAsync(CancellationToken.None);
         try
@@ -191,7 +191,7 @@ public class IndexFreshnessTests
         Configure(sandbox, autoIndexInBackground: true);
 
         var log = new Captured();
-        var service = new IndexFreshnessService(sandbox.Home, log);
+        var service = new IndexFreshnessService(sandbox.Home, log, FakeLifetime.AlreadyStarted());
 
         // StartAsync promises only that ExecuteAsync was handed to the scheduler, not that it has
         // run — D55's documented trap. The real barrier is the loop's own startup line, logged
@@ -214,5 +214,68 @@ public class IndexFreshnessTests
             await service.StopAsync(CancellationToken.None);
             service.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Slice C of eng-82: a serve that never bound writes no note, because the live server's note is
+    /// the one there. Falsify by deleting the ServerStarted gate in IndexFreshnessService.ExecuteAsync:
+    /// the decline note is then written over the live server's.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_BeforeTheServerStarted_WritesNothing()
+    {
+        using var sandbox = new SandboxHome();
+        Configure(sandbox, autoIndexInBackground: false);
+        using var lifetime = new FakeLifetime();
+        var service = new IndexFreshnessService(sandbox.Home, new Captured(), lifetime);
+
+        await service.StartAsync(CancellationToken.None);
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        await service.StopAsync(CancellationToken.None);
+        service.Dispose();
+
+        Assert.Null(IndexProgress.Read(sandbox.Home));
+    }
+
+    /// <summary>
+    /// Slice C of eng-82: the loop clears only its own note on the way out. Falsify by changing
+    /// IndexFreshness.RunAsync's ClearIfOwnedBy back to Clear.
+    /// </summary>
+    [Fact]
+    public async Task RunAsync_OnItsWayOut_LeavesAnotherProcesssNoteAlone()
+    {
+        using var sandbox = new SandboxHome();
+        using var stop = new CancellationTokenSource();
+        var loop = new IndexFreshness(sandbox.Home).RunAsync(stop.Token);
+
+        Assert.True(
+            await Settles(() => IndexProgress.Read(sandbox.Home)?.Pid == Environment.ProcessId),
+            "the loop never published its own note");
+
+        var theirs = IndexProgress.Read(sandbox.Home)! with { Pid = Environment.ProcessId + 1 };
+        IndexProgress.Write(sandbox.Home, theirs);
+
+        await stop.CancelAsync();
+        await loop;
+
+        Assert.Equal(Environment.ProcessId + 1, IndexProgress.Read(sandbox.Home)?.Pid);
+    }
+
+    /// <summary>The nearest input that must not match: the loop's own note is still cleared.</summary>
+    [Fact]
+    public async Task RunAsync_OnItsWayOut_ClearsItsOwnNote()
+    {
+        using var sandbox = new SandboxHome();
+        using var stop = new CancellationTokenSource();
+        var loop = new IndexFreshness(sandbox.Home).RunAsync(stop.Token);
+
+        Assert.True(
+            await Settles(() => IndexProgress.Read(sandbox.Home)?.Pid == Environment.ProcessId),
+            "the loop never published its own note");
+
+        await stop.CancelAsync();
+        await loop;
+
+        Assert.Null(IndexProgress.Read(sandbox.Home));
     }
 }

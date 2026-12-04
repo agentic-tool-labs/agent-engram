@@ -22,10 +22,16 @@ internal sealed class EmbeddingBacklogService(
     EngramHome home,
     LocalRuntime local,
     ForegroundWork foreground,
-    ILogger<EmbeddingBacklogService> logger) : BackgroundService
+    ILogger<EmbeddingBacklogService> logger,
+    IHostApplicationLifetime lifetime) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (!await ServerStarted.WaitAsync(lifetime, stoppingToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
         var settings = EmbeddingSettings.Read(ConfigFile.Load(home.ConfigPath));
         var resolution = EmbedderFactory.Create(
             settings, Environment.GetEnvironmentVariable, client: null, local);

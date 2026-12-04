@@ -27,8 +27,10 @@ internal static class StatusCommand
         var executablePath = ExecutablePath.Current;
         var initialized = File.Exists(home.ConfigPath);
 
-        var lifecycle = new ServerLifecycle(new ProcessInspector(), new HttpServerHealthChecker(), new ProcessServerLauncher());
-        var status = lifecycle.Status(home, EngramVersion.Current, ServerLifecycleTimeouts.Default.HealthCheckTimeout);
+        var lifecycle = new ServerLifecycle(
+            new ProcessInspector(), new HttpServerHealthChecker(), new ProcessServerLauncher(), new PortInspector());
+        var status = lifecycle.Status(
+            home, EngramVersion.Current, ServerLifecycleTimeouts.Default.HealthCheckTimeout, ServerPort.Resolve(null));
 
         if (json)
         {
@@ -74,6 +76,16 @@ internal static class StatusCommand
                 stdout.WriteLine("server: not running (pid file referred to a different process)");
                 break;
 
+            case ServerStatusKind.PortHeld:
+                var holder = status.Holder!;
+                stdout.WriteLine($"server: port {ServerPort.Resolve(null)} held by pid {holder.Pid}, not answering");
+                if (holder.CommandLine is { Length: > 0 } command)
+                {
+                    stdout.WriteLine($"command: {command}");
+                }
+
+                break;
+
             case ServerStatusKind.NotRunning:
             default:
                 stdout.WriteLine("server: not running");
@@ -102,6 +114,7 @@ internal static class StatusCommand
             {
                 ServerStatusKind.Running or ServerStatusKind.VersionMismatch => health!.Pid,
                 ServerStatusKind.Wedged => status.Recorded!.Pid,
+                ServerStatusKind.PortHeld => status.Holder!.Pid,
                 _ => null,
             },
             Port: health?.Port,

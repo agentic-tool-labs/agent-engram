@@ -464,7 +464,8 @@ public class BackupSlimTests
         var report = Diagnostics.Run(
             sandbox.Home,
             _ => null,
-            lifecycle: new ServerLifecycle(new FakeProcessInspector(), new FakeServerHealthChecker(), new FakeServerLauncher()),
+            lifecycle: new ServerLifecycle(
+                new FakeProcessInspector(), new FakeServerHealthChecker(), new FakeServerLauncher(), new FakePortInspector()),
             reachOut: false,
             executablePath: "/nonexistent/engram",
             claudeSettingsPath: Path.Combine(sandbox.Home.Root, "claude-settings.json"));

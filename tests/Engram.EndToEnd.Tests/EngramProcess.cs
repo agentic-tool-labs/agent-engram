@@ -4,6 +4,8 @@ namespace Engram.EndToEnd.Tests;
 
 internal static class EngramProcess
 {
+    private static readonly Lazy<int> UnusedPort = new(FreeTcpPort.Next);
+
     public static (int ExitCode, string Stdout, string Stderr) Run(string home, params string[] args) =>
         RunWithStdin(home, stdin: null, args);
 
@@ -51,6 +53,11 @@ internal static class EngramProcess
         }
 
         startInfo.Environment["ENGRAM_HOME"] = home;
+
+        // status, stop and doctor now ask who listens on the configured port when no record names a
+        // server (eng-82). Left at the default, that is the developer's own server on 7433, and a test's
+        // answer would depend on its health. A port nothing binds keeps every answer about the sandbox.
+        startInfo.Environment["ENGRAM_PORT"] = UnusedPort.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         foreach (var (key, value) in environment ?? new Dictionary<string, string?>())
         {

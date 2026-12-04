@@ -32,7 +32,7 @@ something is genuinely broken, so `doctor exit: 1` is the signal, not the presen
 or `warn` rows.
 
 Everything else in that block exists because it is what `doctor` structurally cannot see.
-A binary cannot tell you it is the wrong binary, cannot see a foreign process holding its
+A binary cannot tell you it is the wrong binary, cannot see a stranger that answers on its
 port, and does not read its own log back. The home path comes from `engram home` rather
 than a hardcoded `~/.engram` for the same reason: `ENGRAM_HOME` can move it, and a doctor
 that inspects the wrong directory reports confident nonsense.
@@ -54,12 +54,16 @@ in `doctor` output:
 - **Resolved binary is not the one the user expects.** Resolution order is `$ENGRAM_BIN`,
   then `~/.local/bin/engram`, then PATH. A stale `ENGRAM_BIN` silently wins over a fresh
   install.
-- **A process is listening but the server check says not running.** The daemon proves
-  ownership by executable path and recorded start time, so a server launched from a path
-  that has since been replaced or deleted can no longer be recognised or stopped by the
-  installed binary. Symptom: the port is held, `doctor` reports the server down. Fix:
-  identify the pid from the `lsof` block and have the *user* decide whether to kill it —
-  never kill it yourself.
+- **The `server` row says the port is held by a pid that is not answering.** `doctor` finds
+  this itself now: no record names a server, but a process listens on the port and never
+  answers. The usual cause is a child the server forked that stuck before it started its
+  real program, keeping the server's command line and its listening socket after the
+  server died; every `engram start` then fails to bind. The row names the pid, its command
+  line and the `kill -9` that clears it. `engram stop` will not kill it, because no record
+  names it. Have the *user* decide whether to run the kill — never kill it yourself.
+- **A process is listening, answers, and the server check still says not running.** That
+  is a stranger on the port, which `doctor` does not name. Identify the pid from the `lsof`
+  block and have the *user* decide what to do with it.
 - **Log tail shows repeated bind failures.** Port contention, not a memory problem.
 
 Two things `doctor` reports that read like faults and are not. An `off` row is a supported

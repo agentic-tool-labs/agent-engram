@@ -3,6 +3,7 @@ using System.Diagnostics;
 using Engram.Core;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Protocol;
 
@@ -145,6 +146,13 @@ internal static class ServeCommand
         // latency budget.
         builder.Services.AddHostedService<WebhookService>();
 
+        // Kills children this process forked that never reached exec, which otherwise outlive it
+        // holding the port (eng-82). Null on Windows, where nothing forks.
+        builder.Services.AddHostedService(services => new StuckChildReaperService(
+            StuckChildReaper.ForCurrentPlatform(),
+            services.GetRequiredService<IHostApplicationLifetime>(),
+            services.GetRequiredService<ILogger<StuckChildReaperService>>()));
+
         // The generic WithTools<T>() calls below are load-bearing, not a style choice: the SDK's
         // own non-generic WithTools(IEnumerable<Type>, ...) carries
         // [RequiresUnreferencedCode("... might not work in Native AOT. Use the generic WithTools
@@ -209,10 +217,14 @@ internal static class ServeCommand
 
         // On ApplicationStarted rather than beside app.Run(), so the event means the server is
         // accepting requests rather than about to try and possibly fail on a bound port.
+        // A process that never bound wrote no server-start, so it writes no server-stop either: the
+        // pair is lifecycle, and a stop with no start describes a server that never existed (eng-82).
+        var wroteServerStart = false;
         app.Lifetime.ApplicationStarted.Register(() =>
         {
             if (File.Exists(home.ConfigPath))
             {
+                wroteServerStart = true;
                 Telemetry.Append(home, new TelemetryRecord(
                     Timestamp: DateTime.UtcNow.ToString("o"),
                     SessionId: "server",
@@ -226,7 +238,7 @@ internal static class ServeCommand
         // An orphan being replaced must not delete the record its replacement just wrote.
         app.Lifetime.ApplicationStopping.Register(() =>
         {
-            if (File.Exists(home.ConfigPath))
+            if (wroteServerStart && File.Exists(home.ConfigPath))
             {
                 Telemetry.Append(home, new TelemetryRecord(
                     Timestamp: DateTime.UtcNow.ToString("o"),
@@ -250,10 +262,7 @@ internal static class ServeCommand
             // Same rule and same ownership test as the embedding note. A declined freshness
             // service never enters its loop and so never reaches the loop's own cleanup — this is
             // the only place that case is cleared.
-            if (IndexProgress.Read(home)?.Pid == identity.Pid)
-            {
-                IndexProgress.Clear(home);
-            }
+            IndexProgress.ClearIfOwnedBy(home, identity.Pid);
         });
 
         app.MapMcp();
