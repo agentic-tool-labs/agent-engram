@@ -41,7 +41,7 @@ public sealed class PortInspector : IPortInspector
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
-            or System.ComponentModel.Win32Exception)
+            or System.ComponentModel.Win32Exception or AggregateException)
         {
             return null;
         }
